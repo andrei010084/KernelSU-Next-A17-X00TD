@@ -113,7 +113,7 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
           make -j$(nproc --all) O=out ARCH=arm64 vendor/sdm660-perf_defconfig
           FRAGMENTS=""
-          for f in arch/arm64/configs/vendor/asus.config arch/arm64/configs/vendor/asus/asus.config arch/arm64/configs/vendor/X00TD.config; do
+          for f in arch/arm64/configs/vendor/common.config arch/arm64/configs/vendor/debugfs.config arch/arm64/configs/vendor/X00TD.config; do
             [ -f "$f" ] && FRAGMENTS="$FRAGMENTS $f"
           done
           ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS

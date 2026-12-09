@@ -139,7 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download KernelSU-Next Manager APK (v3.2.0 for legacy)
+      - name: Download KernelSU-Next Manager APK
         run: |
           gh release download v3.4.0 --repo KernelSU-Next/KernelSU-Next --pattern "*.apk" --dir release_assets || \
           gh release download --repo KernelSU-Next/KernelSU-Next --pattern "*.apk" --dir release_assets

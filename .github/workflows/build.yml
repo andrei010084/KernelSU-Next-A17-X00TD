@@ -63,7 +63,7 @@ jobs:
           DEV_CFG=$(find arch/arm64/configs -name "*X00TD*.config" | sed 's|arch/arm64/configs/||' | head -n 1)
           echo "Using configs: $BASE_CFG + $DEV_CFG"
           make -j$(nproc --all) O=out ARCH=arm64 $BASE_CFG $DEV_CFG
-          ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES
+          ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
           make -j$(nproc --all) O=out ARCH=arm64 olddefconfig
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \

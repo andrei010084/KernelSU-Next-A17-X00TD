@@ -104,6 +104,7 @@ jobs:
           fi
           python3 ../patches/apply_hooks.py
           python3 ../patches/fix_nvt.py
+          python3 ../patches/backport_umount.py
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

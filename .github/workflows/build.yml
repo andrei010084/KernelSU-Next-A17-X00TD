@@ -95,6 +95,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Patch LineageOS boot.img with KernelSU-Next
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p boot_patch && cd boot_patch
+          BOOT_URL=$(curl -sL "https://lineageos.org" | \
+            python3 -c 'import sys, json; data=json.load(sys.stdin); print(next(f["url"] for f in data[0]["files"] if f["filename"]=="boot.img"))' 2>/dev/null || true)
+          if [ -z "$BOOT_URL" ]; then
+            BOOT_URL="https://lineageos.org"
+          fi
+          echo "Downloading stock boot.img from: $BOOT_URL"
+          curl -fL "$BOOT_URL" -o stock_boot.img
+
+          gh release download --repo topjohnwu/Magisk --pattern "*.apk" -O magisk.apk
+          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+          chmod +x magiskboot
+
+          ./magiskboot unpack stock_boot.img
+          cp "$GITHUB_WORKSPACE/kernel/out/arch/arm64/boot/Image.gz-dtb" kernel
+          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/KernelSU-Next-X00TD-boot-$(date +%Y%m%d).img"
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

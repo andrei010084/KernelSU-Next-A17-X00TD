@@ -114,7 +114,7 @@ jobs:
 
           ./magiskboot unpack stock_boot.img
           cp "$GITHUB_WORKSPACE/kernel/out/arch/arm64/boot/Image.gz-dtb" kernel
-          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/KernelSU-Next-X00TD-boot-$(date +%Y%m%d).img"
+          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/release_assets/KernelSU-Next-X00TD-boot-$(date +%Y%m%d).img"
 
       - name: Create GitHub Release
         env:

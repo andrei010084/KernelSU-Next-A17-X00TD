@@ -122,6 +122,11 @@ jobs:
           echo "Merging fragments: $FRAGMENTS"
           ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS
           ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
+          NVT_H="drivers/input/touchscreen/NVT_Touch_X00TD/nt36xxx.h"
+          if [ -f "$NVT_H" ]; then
+            sed -i "s/#define WAKEUP_GESTURE 1/#define WAKEUP_GESTURE 0/g" "$NVT_H"
+            sed -i "1i #ifndef KEY_TP_GESTURE_C\n#define KEY_TP_GESTURE_C 0x2f0\n#define KEY_TP_GESTURE_W 0x2f1\n#define KEY_TP_GESTURE_V 0x2f2\n#define KEY_TP_GESTURE_E 0x2f3\n#define KEY_TP_GESTURE_S 0x2f4\n#define KEY_TP_GESTURE_Z 0x2f5\n#define KEY_TP_GESTURE_SWIPE_UP 0x2f6\n#define KEY_TP_GESTURE_SWIPE_DOWN 0x2f7\n#define KEY_TP_GESTURE_SWIPE_LEFT 0x2f8\n#define KEY_TP_GESTURE_SWIPE_RIGHT 0x2f9\n#endif" "$NVT_H"
+          fi
           if ! grep -q "KEY_TP_GESTURE_C" include/uapi/linux/input-event-codes.h; then
             sed -i "/#define KEY_MAX/i #define KEY_TP_GESTURE_C 0x2f0\n#define KEY_TP_GESTURE_W 0x2f1\n#define KEY_TP_GESTURE_V 0x2f2\n#define KEY_TP_GESTURE_E 0x2f3\n#define KEY_TP_GESTURE_S 0x2f4\n#define KEY_TP_GESTURE_Z 0x2f5\n#define KEY_TP_GESTURE_SWIPE_UP 0x2f6\n#define KEY_TP_GESTURE_SWIPE_DOWN 0x2f7\n#define KEY_TP_GESTURE_SWIPE_LEFT 0x2f8\n#define KEY_TP_GESTURE_SWIPE_RIGHT 0x2f9" include/uapi/linux/input-event-codes.h
           fi

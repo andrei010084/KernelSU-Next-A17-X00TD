@@ -120,7 +120,11 @@ jobs:
             [ -f "$f" ] && FRAGMENTS="$FRAGMENTS $f"
           done
           ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS
-          ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
+          ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310 -d TOUCHSCREEN_GESTURE -d ASUS_GESTURE -d NVT_TOUCH_GESTURE -d TOUCHSCREEN_NVT_GESTURE
+          sed -i "s/^CONFIG_.*GESTURE.*=y/# CONFIG_GESTURE_DISABLED=y/g" out/.config
+          if ! grep -q "KEY_TP_GESTURE_C" include/uapi/linux/input-event-codes.h; then
+            sed -i "/#define KEY_MAX/i #define KEY_TP_GESTURE_C 0x2f0\n#define KEY_TP_GESTURE_W 0x2f1\n#define KEY_TP_GESTURE_V 0x2f2\n#define KEY_TP_GESTURE_E 0x2f3\n#define KEY_TP_GESTURE_S 0x2f4\n#define KEY_TP_GESTURE_Z 0x2f5\n#define KEY_TP_GESTURE_SWIPE_UP 0x2f6\n#define KEY_TP_GESTURE_SWIPE_DOWN 0x2f7\n#define KEY_TP_GESTURE_SWIPE_LEFT 0x2f8\n#define KEY_TP_GESTURE_SWIPE_RIGHT 0x2f9" include/uapi/linux/input-event-codes.h
+          fi
           make -j$(nproc --all) O=out ARCH=arm64 olddefconfig
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \

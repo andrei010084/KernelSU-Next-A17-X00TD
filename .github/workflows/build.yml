@@ -8,7 +8,6 @@ on:
         required: true
         default: 'lineage-24.0'
   schedule:
-    # Проверка новых сборок LineageOS ежедневно в 06:00 UTC
     - cron: '0 6 * * *'
 
 permissions:
@@ -28,19 +27,33 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          API_JSON=$(curl -sL "https://lineageos.org")
-          BUILD_DATE=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(data[0]["date"].replace("-", ""))')
-          LOS_VER=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(data[0]["version"])')
-          BOOT_URL=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(next(f["url"] for f in data[0]["files"] if f["filename"]=="boot.img"))')
+          HOST="download.lineageos.org"
+          API_JSON=$(curl -fsSL "https://$HOST/api/v1/X00TD/nightly/_")
+          if [ -z "$API_JSON" ]; then
+            echo "Ошибка: API LineageOS вернул пустой ответ"
+            exit 1
+          fi
+
+          PARSED=$(echo "$API_JSON" | python3 -c '
+          import sys, json, datetime
+          data = json.load(sys.stdin)["response"]
+          latest = data[0]
+          dt = datetime.datetime.fromtimestamp(latest["datetime"], datetime.timezone.utc)
+          build_date = dt.strftime("%Y%m%d")
+          los_ver = latest["filename"].split("-")[1]
+          zip_url = latest["url"]
+          print(f"{build_date}|{los_ver}|{zip_url}")
+          ')
+
+          IFS="|" read -r BUILD_DATE LOS_VER BOOT_URL <<< "$PARSED"
 
           echo "build_date=$BUILD_DATE" >> $GITHUB_OUTPUT
           echo "los_version=$LOS_VER" >> $GITHUB_OUTPUT
           echo "boot_url=$BOOT_URL" >> $GITHUB_OUTPUT
 
           echo "Latest LineageOS build: $LOS_VER ($BUILD_DATE)"
-          echo "Boot URL: $BOOT_URL"
+          echo "ROM Zip URL: $BOOT_URL"
 
-          # Если запуск по расписанию, проверяем, не выпускали ли мы уже релиз под эту дату прошивки
           if [ "${{ github.event_name }}" == "schedule" ]; then
             if gh release view "los-$BUILD_DATE" --repo "${{ github.repository }}" >/dev/null 2>&1; then
               echo "Release los-$BUILD_DATE already exists. Skipping build."
@@ -129,8 +142,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download Latest KernelSU-Next Manager APK
+      - name: Download KernelSU-Next Manager APK (v3.2.0 for legacy)
         run: |
+          gh release download v3.2.0 --repo KernelSU-Next/KernelSU-Next --pattern "*.apk" --dir release_assets || \
           gh release download --repo KernelSU-Next/KernelSU-Next --pattern "*.apk" --dir release_assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -143,8 +157,11 @@ jobs:
           BOOT_URL="${{ needs.check-update.outputs.boot_url }}"
           mkdir -p boot_patch && cd boot_patch
 
-          echo "Downloading stock boot.img from: $BOOT_URL"
-          curl -fL "$BOOT_URL" -o stock_boot.img
+          echo "Downloading LineageOS ROM zip to extract boot.img: $BOOT_URL"
+          curl -fL "$BOOT_URL" -o rom.zip
+          unzip -j rom.zip boot.img -d .
+          mv boot.img stock_boot.img
+          rm -f rom.zip
 
           gh release download --repo topjohnwu/Magisk --pattern "*.apk" -O magisk.apk
           unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
@@ -166,4 +183,4 @@ jobs:
           fi
           gh release create "$TAG" release_assets/* \
             --title "X00TD KernelSU-Next (LineageOS $LOS_VER - $BUILD_DATE)" \
-            --notes "Автоматическая сборка ядра 4.19 с KernelSU-Next для LineageOS $LOS_VER ($BUILD_DATE). В архиве: пропатченный boot.img (для fastboot flash boot), AnyKernel3 ZIP и менеджер KernelSU-Next."
+            --notes "Автоматическая сборка ядра 4.19 с KernelSU-Next (legacy) для LineageOS $LOS_VER ($BUILD_DATE). В архиве: пропатченный boot.img, AnyKernel3 ZIP и менеджер KernelSU-Next."

@@ -41,11 +41,11 @@ extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *ar
 extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 #endif""")
 inject_after("fs/exec.c", "return PTR_ERR(filename);", """#ifdef CONFIG_KSU_MANUAL_HOOK
-if (unlikely(ksu_execveat_hook)) {
-ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
-} else {
-ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
-}
+\tif (unlikely(ksu_execveat_hook)) {
+\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+\t} else {
+\t\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
+\t}
 #endif""")
 
 # 2. fs/open.c
@@ -53,7 +53,7 @@ inject_top("fs/open.c", """#ifdef CONFIG_KSU_MANUAL_HOOK
 extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
 #endif""")
 inject_before("fs/open.c", "if (mode & ~S_IRWXO)", """#ifdef CONFIG_KSU_MANUAL_HOOK
-ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);
 #endif""")
 
 # 3. fs/read_write.c
@@ -62,9 +62,9 @@ extern bool ksu_vfs_read_hook __read_mostly;
 extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);
 #endif""")
 inject_before("fs/read_write.c", "if (!(file->f_mode & FMODE_READ))", """#ifdef CONFIG_KSU_MANUAL_HOOK
-if (unlikely(ksu_vfs_read_hook)) {
-ksu_handle_vfs_read(&file, &buf, &count, &pos);
-}
+\tif (unlikely(ksu_vfs_read_hook)) {
+\t\tksu_handle_vfs_read(&file, &buf, &count, &pos);
+\t}
 #endif""")
 
 # 4. fs/stat.c
@@ -72,7 +72,7 @@ inject_top("fs/stat.c", """#ifdef CONFIG_KSU_MANUAL_HOOK
 extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
 #endif""")
 inject_before("fs/stat.c", "if ((flags & ~(AT_SYMLINK_NOFOLLOW", """#ifdef CONFIG_KSU_MANUAL_HOOK
-ksu_handle_stat(&dfd, &filename, &flags);
+\tksu_handle_stat(&dfd, &filename, &flags);
 #endif""")
 
 # 5. drivers/input/input.c
@@ -81,20 +81,23 @@ extern bool ksu_input_hook __read_mostly;
 extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
 #endif""")
 inject_after("drivers/input/input.c", "if (is_event_supported(type, dev->evbit, EV_MAX)) {", """#ifdef CONFIG_KSU_MANUAL_HOOK
-if (unlikely(ksu_input_hook)) {
-ksu_handle_input_handle_event(&type, &code, &value);
-}
+\tif (unlikely(ksu_input_hook)) {
+\t\tksu_handle_input_handle_event(&type, &code, &value);
+\t}
 #endif""")
 
-# 6. Fix missing KEY_TP_GESTURE_* codes for NVT_Touch_X00TD
-with open("include/uapi/linux/input-event-codes.h", "r", encoding="utf-8") as f:
-    iec_content = f.read()
+# 6. kernel/reboot.c (Required by KernelSU-Next v3.4.0-legacy Kbuild)
+inject_top("kernel/reboot.c", """#ifdef CONFIG_KSU_MANUAL_HOOK
+extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
+#endif""")
+inject_before("kernel/reboot.c", "if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))", """#ifdef CONFIG_KSU_MANUAL_HOOK
+\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+#endif""")
 
-if "KEY_TP_GESTURE_W" not in iec_content:
-    inject_before("include/uapi/linux/input-event-codes.h", "#define KEY_MAX", """#define KEY_TP_GESTURE_C0x2f0
-#define KEY_TP_GESTURE_E0x2f1
-#define KEY_TP_GESTURE_S0x2f2
-#define KEY_TP_GESTURE_V0x2f3
-#define KEY_TP_GESTURE_W0x2f4
-#define KEY_TP_GESTURE_Z0x2f5
-""")
+# 7. kernel/sys.c (setresuid hook for v3.4.0-legacy)
+inject_top("kernel/sys.c", """#ifdef CONFIG_KSU_MANUAL_HOOK
+extern int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid);
+#endif""")
+inject_after("kernel/sys.c", "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)", """#ifdef CONFIG_KSU_MANUAL_HOOK
+\tksu_handle_setresuid(from_kuid_munged(current_user_ns(), current_uid()), ruid);
+#endif""")

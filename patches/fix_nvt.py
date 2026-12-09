@@ -19,6 +19,10 @@ if os.path.exists(c_path) and os.path.exists(h_path):
         h_code = f.read()
 
     h_code = re.sub(r"gesture_key_array\s*\[\s*\d*\s*\]", f"gesture_key_array[{arr_len}]", h_code)
+
+    if "nvt_tp_check" not in h_code:
+        defs += "\nstatic int nvt_tp_check __maybe_unused = 0;"
+
     with open(h_path, "w") as f:
         f.write(defs + "\n" + h_code)
-    print(f"NVT patched: array size={arr_len}, keys={len(keys)}")
+    print(f"NVT patched: array size={arr_len}, keys={len(keys)}, added nvt_tp_check")

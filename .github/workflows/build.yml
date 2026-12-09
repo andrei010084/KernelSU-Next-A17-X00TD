@@ -60,7 +60,7 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
           BASE_CFG=$(find arch/arm64/configs -name "sdm660-perf_defconfig" | sed 's|arch/arm64/configs/||' | head -n 1)
-          DEV_CFG=$(find arch/arm64/configs -name "*X00TD*.config" | sed 's|arch/arm64/configs/||' | head -n 1)
+          DEV_CFG=$(find arch/arm64/configs -name "*X00TD*4.19*.config" -o -name "*X00TD*.config" | sed 's|arch/arm64/configs/||' | head -n 1)
           echo "Using configs: $BASE_CFG + $DEV_CFG"
           make -j$(nproc --all) O=out ARCH=arm64 $BASE_CFG $DEV_CFG
           ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310

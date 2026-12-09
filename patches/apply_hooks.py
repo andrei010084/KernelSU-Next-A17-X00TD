@@ -85,3 +85,16 @@ if (unlikely(ksu_input_hook)) {
 ksu_handle_input_handle_event(&type, &code, &value);
 }
 #endif""")
+
+# 6. Fix missing KEY_TP_GESTURE_* codes for NVT_Touch_X00TD
+with open("include/uapi/linux/input-event-codes.h", "r", encoding="utf-8") as f:
+    iec_content = f.read()
+
+if "KEY_TP_GESTURE_W" not in iec_content:
+    inject_before("include/uapi/linux/input-event-codes.h", "#define KEY_MAX", """#define KEY_TP_GESTURE_C0x2f0
+#define KEY_TP_GESTURE_E0x2f1
+#define KEY_TP_GESTURE_S0x2f2
+#define KEY_TP_GESTURE_V0x2f3
+#define KEY_TP_GESTURE_W0x2f4
+#define KEY_TP_GESTURE_Z0x2f5
+""")

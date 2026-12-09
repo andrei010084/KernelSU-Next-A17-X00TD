@@ -158,7 +158,8 @@ jobs:
           unzip -j rom.zip boot.img -d .
           mv boot.img stock_boot.img
           rm -f rom.zip
-          gh release download --repo topjohnwu/Magisk --pattern "*.apk" -O magisk.apk
+          gh release download --repo topjohnwu/Magisk --pattern "Magisk-*.apk" --dir .
+          mv Magisk-*.apk magisk.apk
           unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
           chmod +x magiskboot
           ./magiskboot unpack stock_boot.img

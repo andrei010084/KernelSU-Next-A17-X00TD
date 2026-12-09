@@ -122,10 +122,28 @@ jobs:
           ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS
           ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
 
-          NVT_H="drivers/input/touchscreen/NVT_Touch_X00TD/nt36xxx.h"
-          if [ -f "$NVT_H" ]; then
-            sed -i "s/gesture_key_array\[\]/gesture_key_array[10]/g" "$NVT_H"
-            sed -i "1i #ifndef KEY_TP_GESTURE_C\n#define KEY_TP_GESTURE_C 0x2f0\n#define KEY_TP_GESTURE_W 0x2f1\n#define KEY_TP_GESTURE_V 0x2f2\n#define KEY_TP_GESTURE_E 0x2f3\n#define KEY_TP_GESTURE_S 0x2f4\n#define KEY_TP_GESTURE_Z 0x2f5\n#define KEY_TP_GESTURE_SWIPE_UP 0x2f6\n#define KEY_TP_GESTURE_SWIPE_DOWN 0x2f7\n#define KEY_TP_GESTURE_SWIPE_LEFT 0x2f8\n#define KEY_TP_GESTURE_SWIPE_RIGHT 0x2f9\n#endif" "$NVT_H"
+          NVT_DIR="drivers/input/touchscreen/NVT_Touch_X00TD"
+          if [ -d "$NVT_DIR" ]; then
+            python3 -c '
+import re
+with open("drivers/input/touchscreen/NVT_Touch_X00TD/nt36xxx.c") as f:
+    c_code = f.read()
+
+keys = sorted(set(re.findall(r"KEY_TP_GESTURE_[A-Z0-9_]+", c_code)))
+defs = "\n".join(f"#ifndef {k}\n#define {k} {0x2f0 + i:#x}\n#endif" for i, k in enumerate(keys))
+
+m = re.search(r"gesture_key_array\s*\[\s*\]\s*=\s*\{([^}]+)\}", c_code)
+items = [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+arr_len = len(items) if items else 11
+
+with open("drivers/input/touchscreen/NVT_Touch_X00TD/nt36xxx.h") as f:
+    h_code = f.read()
+
+h_code = re.sub(r"gesture_key_array\s*\[\s*\d*\s*\]", f"gesture_key_array[{arr_len}]", h_code)
+with open("drivers/input/touchscreen/NVT_Touch_X00TD/nt36xxx.h", "w") as f:
+    f.write(defs + "\n" + h_code)
+print(f"Array size set to {arr_len}, defined {len(keys)} gesture keys")
+'
           fi
 
           make -j$(nproc --all) O=out ARCH=arm64 olddefconfig

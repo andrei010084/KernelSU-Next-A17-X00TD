@@ -7,12 +7,53 @@ on:
         description: 'Ветка ядра LineageOS'
         required: true
         default: 'lineage-24.0'
+  schedule:
+    # Проверка новых сборок LineageOS ежедневно в 06:00 UTC
+    - cron: '0 6 * * *'
 
 permissions:
   contents: write
 
 jobs:
+  check-update:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      build_date: ${{ steps.check.outputs.build_date }}
+      boot_url: ${{ steps.check.outputs.boot_url }}
+      los_version: ${{ steps.check.outputs.los_version }}
+    steps:
+      - name: Check latest LineageOS X00TD build
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          API_JSON=$(curl -sL "https://lineageos.org")
+          BUILD_DATE=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(data[0]["date"].replace("-", ""))')
+          LOS_VER=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(data[0]["version"])')
+          BOOT_URL=$(echo "$API_JSON" | python3 -c 'import sys, json; data=json.load(sys.stdin); print(next(f["url"] for f in data[0]["files"] if f["filename"]=="boot.img"))')
+
+          echo "build_date=$BUILD_DATE" >> $GITHUB_OUTPUT
+          echo "los_version=$LOS_VER" >> $GITHUB_OUTPUT
+          echo "boot_url=$BOOT_URL" >> $GITHUB_OUTPUT
+
+          echo "Latest LineageOS build: $LOS_VER ($BUILD_DATE)"
+          echo "Boot URL: $BOOT_URL"
+
+          # Если запуск по расписанию, проверяем, не выпускали ли мы уже релиз под эту дату прошивки
+          if [ "${{ github.event_name }}" == "schedule" ]; then
+            if gh release view "los-$BUILD_DATE" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "Release los-$BUILD_DATE already exists. Skipping build."
+              echo "should_build=false" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+          fi
+
+          echo "should_build=true" >> $GITHUB_OUTPUT
+
   build:
+    needs: check-update
+    if: needs.check-update.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout builder repo
@@ -36,7 +77,8 @@ jobs:
 
       - name: Clone LineageOS X00TD Kernel
         run: |
-          gh repo clone LineageOS/android_kernel_asus_sdm660 kernel -- --depth=1 -b ${{ github.event.inputs.kernel_branch }}
+          BRANCH="${{ github.event.inputs.kernel_branch || 'lineage-24.0' }}"
+          gh repo clone LineageOS/android_kernel_asus_sdm660 kernel -- --depth=1 -b "$BRANCH"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -59,14 +101,11 @@ jobs:
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
-          echo "Available configs:"
-          find arch/arm64/configs -type f
           make -j$(nproc --all) O=out ARCH=arm64 vendor/sdm660-perf_defconfig
           FRAGMENTS=""
           for f in arch/arm64/configs/vendor/asus/asus.config arch/arm64/configs/vendor/asus.config arch/arm64/configs/vendor/asus/X00TD.config arch/arm64/configs/vendor/X00TD.config; do
             [ -f "$f" ] && FRAGMENTS="$FRAGMENTS $f"
           done
-          echo "Merging fragments: $FRAGMENTS"
           ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS
           ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
           make -j$(nproc --all) O=out ARCH=arm64 olddefconfig
@@ -79,13 +118,14 @@ jobs:
 
       - name: Package AnyKernel3
         run: |
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
           gh repo clone osm0sis/AnyKernel3 ak3_build -- --depth=1
           rm -rf ak3_build/.git ak3_build/README.md ak3_build/modules ak3_build/patch ak3_build/ramdisk
           cp anykernel/anykernel.sh ak3_build/anykernel.sh
           cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3_build/
           mkdir -p release_assets
           cd ak3_build
-          zip -r9 ../release_assets/KernelSU-Next-X00TD-$(date +%Y%m%d).zip *
+          zip -r9 "../release_assets/KernelSU-Next-X00TD-AnyKernel3-${BUILD_DATE}.zip" *
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -99,12 +139,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
+          BOOT_URL="${{ needs.check-update.outputs.boot_url }}"
           mkdir -p boot_patch && cd boot_patch
-          BOOT_URL=$(curl -sL "https://lineageos.org" | \
-            python3 -c 'import sys, json; data=json.load(sys.stdin); print(next(f["url"] for f in data[0]["files"] if f["filename"]=="boot.img"))' 2>/dev/null || true)
-          if [ -z "$BOOT_URL" ]; then
-            BOOT_URL="https://lineageos.org"
-          fi
+
           echo "Downloading stock boot.img from: $BOOT_URL"
           curl -fL "$BOOT_URL" -o stock_boot.img
 
@@ -114,13 +152,18 @@ jobs:
 
           ./magiskboot unpack stock_boot.img
           cp "$GITHUB_WORKSPACE/kernel/out/arch/arm64/boot/Image.gz-dtb" kernel
-          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/release_assets/KernelSU-Next-X00TD-boot-$(date +%Y%m%d).img"
+          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/release_assets/KernelSU-Next-X00TD-boot-${BUILD_DATE}.img"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="build-$(date +%Y%m%d-%H%M)"
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
+          LOS_VER="${{ needs.check-update.outputs.los_version }}"
+          TAG="los-${BUILD_DATE}"
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TAG="los-${BUILD_DATE}-$(date +%H%M)"
+          fi
           gh release create "$TAG" release_assets/* \
-            --title "X00TD KernelSU-Next ($TAG)" \
-            --notes "Скомпилированное ядро 4.19 для ASUS Zenfone Max Pro M1 (X00TD) с поддержкой KernelSU-Next (Manual Hooks) и актуальный APK-менеджер."
+            --title "X00TD KernelSU-Next (LineageOS $LOS_VER - $BUILD_DATE)" \
+            --notes "Автоматическая сборка ядра 4.19 с KernelSU-Next для LineageOS $LOS_VER ($BUILD_DATE). В архиве: пропатченный boot.img (для fastboot flash boot), AnyKernel3 ZIP и менеджер KernelSU-Next."

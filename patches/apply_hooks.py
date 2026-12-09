@@ -98,6 +98,6 @@ inject_before("kernel/reboot.c", "if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT)
 inject_top("kernel/sys.c", """#ifdef CONFIG_KSU_MANUAL_HOOK
 extern int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid);
 #endif""")
-inject_after("kernel/sys.c", "SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)", """#ifdef CONFIG_KSU_MANUAL_HOOK
+inject_before("kernel/sys.c", "return __sys_setresuid(ruid, euid, suid);", """#ifdef CONFIG_KSU_MANUAL_HOOK
 \tksu_handle_setresuid(from_kuid_munged(current_user_ns(), current_uid()), ruid);
 #endif""")

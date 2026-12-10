@@ -17,7 +17,7 @@ supported.versions=
 supported.patchlevels=
 '; }
 
-block=/dev/block/bootdevice/by-name/boot;
+block=/dev/block/mmcblk0p12;
 is_slot_device=0;
 ramdisk_compression=auto;
 patch_vbmeta_flag=auto;

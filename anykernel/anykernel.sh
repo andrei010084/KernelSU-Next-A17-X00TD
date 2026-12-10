@@ -17,10 +17,10 @@ supported.versions=
 supported.patchlevels=
 '; }
 
-block=/dev/block/mmcblk0p12;
-is_slot_device=0;
-ramdisk_compression=auto;
-patch_vbmeta_flag=auto;
+BLOCK=/dev/block/mmcblk0p12;
+IS_SLOT_DEVICE=0;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
 
 . tools/ak3-core.sh;
 

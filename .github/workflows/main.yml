@@ -1,0 +1,215 @@
+name: Build X00TD KernelSU-Next
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: 'Ветка ядра LineageOS'
+        required: true
+        default: 'lineage-24.0'
+  schedule:
+    - cron: '0 6 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  check-update:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      build_date: ${{ steps.check.outputs.build_date }}
+      boot_url: ${{ steps.check.outputs.boot_url }}
+      los_version: ${{ steps.check.outputs.los_version }}
+    steps:
+      - name: Check latest LineageOS X00TD build
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          HOST="download.lineageos.org"
+          API_JSON=$(curl -fsSL "https://$HOST/api/v1/X00TD/nightly/_")
+          if [ -z "$API_JSON" ]; then
+            echo "Ошибка: API LineageOS вернул пустой ответ"
+            exit 1
+          fi
+
+          PARSED=$(echo "$API_JSON" | python3 -c '
+          import sys, json, datetime
+          data = json.load(sys.stdin)["response"]
+          latest = data[0]
+          dt = datetime.datetime.fromtimestamp(latest["datetime"], datetime.timezone.utc)
+          build_date = dt.strftime("%Y%m%d")
+          los_ver = latest["filename"].split("-")[1]
+          zip_url = latest["url"]
+          print(f"{build_date}|{los_ver}|{zip_url}")
+          ')
+
+          IFS="|" read -r BUILD_DATE LOS_VER BOOT_URL <<< "$PARSED"
+
+          echo "build_date=$BUILD_DATE" >> $GITHUB_OUTPUT
+          echo "los_version=$LOS_VER" >> $GITHUB_OUTPUT
+          echo "boot_url=$BOOT_URL" >> $GITHUB_OUTPUT
+
+          if [ "${{ github.event_name }}" == "schedule" ]; then
+            if gh release view "los-$BUILD_DATE" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              echo "should_build=false" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+          fi
+
+          echo "should_build=true" >> $GITHUB_OUTPUT
+
+  build:
+    needs: check-update
+    if: needs.check-update.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install dependencies & Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache clang lld llvm curl flex git libncurses5-dev libssl-dev python3 unzip zip cpio device-tree-compiler jq
+
+      - name: Download GCC Toolchains
+        run: |
+          gh repo clone LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 toolchain/gcc64 -- --depth=1
+          gh repo clone LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 toolchain/gcc32 -- --depth=1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clone LineageOS X00TD Kernel
+        run: |
+          BRANCH="${{ github.event.inputs.kernel_branch || 'lineage-24.0' }}"
+          gh repo clone LineageOS/android_kernel_asus_sdm660 kernel -- --depth=1 -b "$BRANCH"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Integrate KernelSU-Next (Legacy) & Manual Hooks
+        run: |
+          gh repo clone KernelSU-Next/KernelSU-Next ksu_repo -- --depth=1 -b legacy
+          cd kernel
+          ln -sf "$GITHUB_WORKSPACE/ksu_repo/kernel" drivers/kernelsu
+          if ! grep -q "kernelsu" drivers/Makefile; then
+            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
+          if ! grep -q "kernelsu" drivers/Kconfig; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
+          python3 ../patches/apply_hooks.py
+          python3 ../patches/fix_nvt.py
+          python3 ../patches/backport_umount.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure & Compile Kernel
+        working-directory: kernel
+        run: |
+          export PATH="$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
+          make -j$(nproc --all) O=out ARCH=arm64 vendor/sdm660-perf_defconfig
+          FRAGMENTS=""
+          for f in arch/arm64/configs/vendor/common.config arch/arm64/configs/vendor/debugfs.config arch/arm64/configs/vendor/X00TD.config; do
+            [ -f "$f" ] && FRAGMENTS="$FRAGMENTS $f"
+          done
+          ./scripts/kconfig/merge_config.sh -m -O out out/.config $FRAGMENTS
+          ./scripts/config --file out/.config -e KSU -e KSU_MANUAL_HOOK -d KSU_WITH_KPROBES -d INPUT_SX9310
+          make -j$(nproc --all) O=out ARCH=arm64 olddefconfig
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz-dtb
+
+      - name: Package AnyKernel3
+        run: |
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
+          gh repo clone osm0sis/AnyKernel3 ak3_build -- --depth=1
+          rm -rf ak3_build/.git ak3_build/README.md ak3_build/modules ak3_build/patch ak3_build/ramdisk
+          cp anykernel/anykernel.sh ak3_build/anykernel.sh
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3_build/
+          mkdir -p release_assets
+          cd ak3_build
+          zip -r9 "../release_assets/KernelSU-Next-X00TD-AnyKernel3-${BUILD_DATE}.zip" *
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download KernelSU-Next Manager APK
+        env:
+          SOURCE_GH_TOKEN: ${{ secrets.SOURCE_GH_TOKEN }}
+        run: |
+          set -e
+          SRC_OWNER="KernelSU-Next"
+          SRC_REPO="KernelSU-Next"
+          SRC_WORKFLOW="build-manager-ci.yml"
+
+          RUN_DATA=$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+            "repos/${SRC_OWNER}/${SRC_REPO}/actions/workflows/${SRC_WORKFLOW}/runs?status=success&branch=dev&per_page=1")
+
+          RUN_ID=$(echo "$RUN_DATA" | jq -r '.workflow_runs[0].id')
+
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" == "null" ]; then
+            echo "Ошибка: не найден успешный запуск CI в ${SRC_OWNER}/${SRC_REPO}"
+            exit 1
+          fi
+
+          ARTIFACTS=$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+            "repos/${SRC_OWNER}/${SRC_REPO}/actions/runs/${RUN_ID}/artifacts")
+
+          mkdir -p ksu_downloads ksu_extracted release_assets
+
+          for ART_NAME in "manager" "manager-spoofed"; do
+            ART_ID=$(echo "$ARTIFACTS" | jq -r --arg name "$ART_NAME" '.artifacts[] | select(.name == $name) | .id')
+
+            if [ -n "$ART_ID" ] && [ "$ART_ID" != "null" ]; then
+              GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+                "repos/${SRC_OWNER}/${SRC_REPO}/actions/artifacts/${ART_ID}/zip" > "ksu_downloads/${ART_NAME}.zip"
+              unzip -o "ksu_downloads/${ART_NAME}.zip" -d "ksu_extracted/${ART_NAME}"
+            else
+              echo "Ошибка: артефакт $ART_NAME не найден!"
+              exit 1
+            fi
+          done
+
+          find ksu_extracted -name "*.apk" -exec cp {} release_assets/ \;
+          rm -rf ksu_downloads ksu_extracted
+
+      - name: Patch LineageOS boot.img with KernelSU-Next
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
+          BOOT_URL="${{ needs.check-update.outputs.boot_url }}"
+          mkdir -p boot_patch && cd boot_patch
+          curl -fL "$BOOT_URL" -o rom.zip
+          unzip -j rom.zip boot.img -d .
+          mv boot.img stock_boot.img
+          rm -f rom.zip
+          gh release download --repo topjohnwu/Magisk --pattern "Magisk-*.apk" --dir .
+          mv Magisk-*.apk magisk.apk
+          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+          chmod +x magiskboot
+          ./magiskboot unpack stock_boot.img
+          cp "$GITHUB_WORKSPACE/kernel/out/arch/arm64/boot/Image.gz-dtb" kernel
+          ./magiskboot repack stock_boot.img "$GITHUB_WORKSPACE/release_assets/KernelSU-Next-X00TD-boot-${BUILD_DATE}.img"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BUILD_DATE="${{ needs.check-update.outputs.build_date }}"
+          LOS_VER="${{ needs.check-update.outputs.los_version }}"
+          TAG="los-${BUILD_DATE}"
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TAG="los-${BUILD_DATE}-$(date +%H%M)"
+          fi
+          gh release create "$TAG" release_assets/* \
+            --title "X00TD KernelSU-Next (LineageOS $LOS_VER - $BUILD_DATE)" \
+            --notes "Автоматическая сборка ядра 4.19 с KernelSU-Next (legacy) для LineageOS $LOS_VER ($BUILD_DATE)."
+            

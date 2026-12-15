@@ -1,0 +1,86 @@
+name: Update KernelSU-Next Manager APK
+
+on:
+  workflow_dispatch: # Ручной запуск для загрузки/перезаписи APK в последнем релизе
+
+permissions:
+  contents: write
+
+jobs:
+  update-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download KSU Manager artifacts & upload to latest release
+        env:
+          SOURCE_GH_TOKEN: ${{ secrets.SOURCE_GH_TOKEN }}
+          TARGET_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          SRC_OWNER="KernelSU-Next"
+          SRC_REPO="KernelSU-Next"
+          SRC_WORKFLOW="build-manager-ci.yml"
+
+          # 1. Находим тег самого свежего релиза ядра в вашем репозитории
+          TARGET_TAG=$(GH_TOKEN="$TARGET_GH_TOKEN" gh release list \
+            --repo "${{ github.repository }}" \
+            --limit 1 \
+            --json tagName \
+            --jq '.[0].tagName')
+
+          if [ -z "$TARGET_TAG" ] || [ "$TARGET_TAG" == "null" ]; then
+            echo "Ошибка: в репозитории не найдено ни одного релиза!"
+            exit 1
+          fi
+          echo "Целевой релиз для обновления: $TARGET_TAG"
+
+          # 2. Ищем последний успешный билд Manager CI в ветке dev
+          RUN_DATA=$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+            "repos/${SRC_OWNER}/${SRC_REPO}/actions/workflows/${SRC_WORKFLOW}/runs?status=success&branch=dev&per_page=1")
+
+          RUN_ID=$(echo "$RUN_DATA" | jq -r '.workflow_runs[0].id')
+
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" == "null" ]; then
+            echo "Ошибка: не найден успешный запуск в ${SRC_OWNER}/${SRC_REPO}"
+            exit 1
+          fi
+
+          # 3. Скачиваем и распаковываем manager и manager-spoofed
+          ARTIFACTS=$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+            "repos/${SRC_OWNER}/${SRC_REPO}/actions/runs/${RUN_ID}/artifacts")
+
+          mkdir -p downloads extracted release_files
+
+          for ART_NAME in "manager" "manager-spoofed"; do
+            ART_ID=$(echo "$ARTIFACTS" | jq -r --arg name "$ART_NAME" '.artifacts[] | select(.name == $name) | .id')
+
+            if [ -n "$ART_ID" ] && [ "$ART_ID" != "null" ]; then
+              GH_TOKEN="$SOURCE_GH_TOKEN" gh api \
+                "repos/${SRC_OWNER}/${SRC_REPO}/actions/artifacts/${ART_ID}/zip" > "downloads/${ART_NAME}.zip"
+              unzip -o "downloads/${ART_NAME}.zip" -d "extracted/${ART_NAME}"
+            else
+              echo "Ошибка: артефакт $ART_NAME не найден!"
+              exit 1
+            fi
+          done
+
+          # 4. Сохраняем APK с их оригинальными именами (с версией и коммитом)
+          find extracted -name "*.apk" -exec cp {} release_files/ \;
+
+          # 5. Удаляем старые .apk из последнего релиза ядра, чтобы не копились дубликаты
+          OLD_APKS=$(GH_TOKEN="$TARGET_GH_TOKEN" gh release view "$TARGET_TAG" \
+            --repo "${{ github.repository }}" \
+            --json assets \
+            --jq '.assets[].name | select(endswith(".apk"))')
+
+          for OLD_FILE in $OLD_APKS; do
+            echo "Удаляем старый файл: $OLD_FILE"
+            GH_TOKEN="$TARGET_GH_TOKEN" gh release delete-asset "$TARGET_TAG" "$OLD_FILE" \
+              --repo "${{ github.repository }}" -y
+          done
+
+          # 6. Загружаем оба свежих APK в последний релиз ядра
+          GH_TOKEN="$TARGET_GH_TOKEN" gh release upload "$TARGET_TAG" release_files/*.apk \
+            --repo "${{ github.repository }}" \
+            --clobber
+
+          echo "Готово! Оба APK загружены в релиз $TARGET_TAG."
